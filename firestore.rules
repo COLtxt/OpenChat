@@ -1,0 +1,130 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function room(id) { return get(/databases/$(database)/documents/rooms/$(id)).data; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function ownEntryOnly(field) {
+      return request.resource.data[field].diff(resource.data[field]).affectedKeys().hasOnly([me()]);
+    }
+    function notBlockedBy(other) {
+      let path = /databases/$(database)/documents/users/$(other)/private/settings;
+      return !exists(path) || !(me() in get(path).data.get('blocked', []));
+    }
+    function otherIn(members) { return members[0] == me() ? members[1] : members[0]; }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      // The username must match the login name, so nobody can pose as someone else.
+      allow create: if signedIn() && me() == userId
+        && request.resource.data.username + '@chatroom.example.com' == request.auth.token.email
+        && request.resource.data.avatar.size() < 200000;
+      allow update: if signedIn() && me() == userId
+        && changed().hasOnly(['bio', 'avatar', 'lastActive'])
+        && request.resource.data.avatar.size() < 200000
+        && request.resource.data.bio.size() <= 150;
+
+      match /private/{doc} {
+        allow read, write: if signedIn() && me() == userId;
+      }
+    }
+
+    match /rooms/{roomId} {
+      allow get: if signedIn() && (resource == null || me() in resource.data.members
+        || resource.data.type == 'PUBLIC');
+      allow list: if signedIn() && (me() in resource.data.members || resource.data.type == 'PUBLIC');
+
+      allow create: if signedIn() && me() == request.resource.data.ownerId
+        && request.resource.data.banned.size() == 0
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.description.size() <= 150
+        && (
+          (request.resource.data.type in ['PUBLIC', 'GROUP']
+            && request.resource.data.members == [me()]
+            && !roomId.matches('dm_.*'))
+          || (request.resource.data.type == 'DM'
+            && request.resource.data.members.size() == 2
+            && me() in request.resource.data.members
+            && request.resource.data.members[0] < request.resource.data.members[1]
+            && roomId == 'dm_' + request.resource.data.members[0] + '_' + request.resource.data.members[1]
+            && notBlockedBy(otherIn(request.resource.data.members)))
+        );
+
+      allow update: if signedIn() && (activity() || join() || leave() || manage());
+
+      function isMember() { return me() in resource.data.members; }
+
+      // New message preview, typing indicator, read receipt.
+      function activity() {
+        return isMember()
+          && changed().hasOnly(['lastMessage', 'lastSenderId', 'lastSenderName', 'updatedAt', 'typing', 'lastRead'])
+          && ownEntryOnly('typing') && ownEntryOnly('lastRead')
+          && (!changed().hasAny(['lastSenderId']) || request.resource.data.lastSenderId == me())
+          && (resource.data.type != 'DM' || !changed().hasAny(['lastMessage'])
+              || notBlockedBy(otherIn(resource.data.members)));
+      }
+
+      function join() {
+        return !isMember() && resource.data.type != 'DM'
+          && !(me() in resource.data.banned)
+          && changed().hasOnly(['members'])
+          && request.resource.data.members == resource.data.members.concat([me()])
+          && (resource.data.type == 'PUBLIC'
+              || exists(/databases/$(database)/documents/invites/$(roomId + '_' + me())));
+      }
+
+      function leave() {
+        return isMember() && resource.data.type != 'DM'
+          && changed().hasOnly(['members', 'ownerId'])
+          && !(me() in request.resource.data.members)
+          && resource.data.members.hasAll(request.resource.data.members)
+          && request.resource.data.members.size() == resource.data.members.size() - 1
+          && (!changed().hasAny(['ownerId']) || (resource.data.ownerId == me()
+              && request.resource.data.ownerId in request.resource.data.members));
+      }
+
+      // Owner only: rename, or remove members. Owners cannot add people without an invite.
+      function manage() {
+        return isMember() && resource.data.ownerId == me() && resource.data.type != 'DM'
+          && changed().hasOnly(['name', 'description', 'members', 'banned'])
+          && resource.data.members.hasAll(request.resource.data.members)
+          && me() in request.resource.data.members
+          && request.resource.data.name.size() <= 40
+          && request.resource.data.description.size() <= 150;
+      }
+
+      match /messages/{messageId} {
+        allow read: if signedIn() && me() in room(roomId).members;
+        allow create: if signedIn() && me() in room(roomId).members
+          && request.resource.data.senderId == me()
+          && request.resource.data.senderName + '@chatroom.example.com' == request.auth.token.email
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.image.size() < 700000
+          && (room(roomId).type != 'DM' || notBlockedBy(otherIn(room(roomId).members)));
+        allow update: if signedIn() && me() in room(roomId).members && (
+          (resource.data.senderId == me()
+            && changed().hasOnly(['text', 'image', 'replyName', 'replyText', 'edited', 'deleted'])
+            && request.resource.data.text.size() <= 2000
+            && request.resource.data.image.size() < 700000)
+          || (changed().hasOnly(['reactions']) && ownEntryOnly('reactions'))
+        );
+      }
+    }
+
+    match /invites/{inviteId} {
+      allow read, delete: if signedIn()
+        && (resource.data.toId == me() || resource.data.fromId == me());
+      allow create, update: if signedIn()
+        && request.resource.data.fromId == me()
+        && inviteId == request.resource.data.roomId + '_' + request.resource.data.toId
+        && me() in room(request.resource.data.roomId).members
+        && room(request.resource.data.roomId).type != 'DM'
+        && notBlockedBy(request.resource.data.toId);
+    }
+
+    match /reports/{reportId} {
+      allow create: if signedIn() && request.resource.data.reporterId == me();
+    }
+  }
+}

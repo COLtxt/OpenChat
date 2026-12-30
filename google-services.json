@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "47249559245",
+    "project_id": "openchat-c5d92",
+    "storage_bucket": "openchat-c5d92.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:47249559245:android:461681107fdf1a1be1a384",
+        "android_client_info": {
+          "package_name": "com.openchat.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCd3e7ofjiKgfPVh6wjru4vPGenZvv0SsE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
