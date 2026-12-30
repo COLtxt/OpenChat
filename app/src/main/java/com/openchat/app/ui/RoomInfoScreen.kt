@@ -2,6 +2,9 @@
 
 package com.openchat.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,10 +12,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.openchat.app.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RoomInfoScreen(vm: AppViewModel, roomId: String) {
@@ -28,6 +35,14 @@ fun RoomInfoScreen(vm: AppViewModel, roomId: String) {
     var renaming by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val photo = withContext(Dispatchers.IO) { encodePhoto(context, uri, 256, square = true) }
+            if (photo == null) Repo.errors.tryEmit("Couldn't read that picture")
+            else Repo.setRoomAvatar(roomId, photo)
+        }
+    }
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopAppBar(
@@ -37,9 +52,21 @@ fun RoomInfoScreen(vm: AppViewModel, roomId: String) {
             title = { Text(vm.title(room)) },
         )
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!isDm) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Avatar(room.name, room.avatar, 96.dp)
+                }
+            }
             if (room.description.isNotEmpty()) Text(room.description)
             if (!isDm) {
                 Button({ inviting = true }, Modifier.fillMaxWidth()) { Text("Invite someone") }
+                if (isOwner) OutlinedButton(
+                    { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    Modifier.fillMaxWidth(),
+                ) { Text("Change chat picture") }
+                if (isOwner && room.avatar.isNotEmpty()) {
+                    TextButton({ Repo.setRoomAvatar(roomId, "") }) { Text("Remove chat picture") }
+                }
                 if (isOwner) OutlinedButton({ renaming = true }, Modifier.fillMaxWidth()) { Text("Rename chat") }
                 OutlinedButton({ leaving = true }, Modifier.fillMaxWidth()) { Text("Leave chat") }
             }
@@ -68,27 +95,24 @@ fun RoomInfoScreen(vm: AppViewModel, roomId: String) {
         }
     }
 
-    if (inviting) TextDialog(
-        "Invite to ${room.name}", "Their username", confirm = "Invite", maxLength = 20,
+    if (inviting) UserPicker(
+        "Invite to ${room.name}",
+        hidden = vm.blocked + me,
+        note = {
+            when (it.id) {
+                in room.members -> "Already in this chat"
+                in room.banned -> "Removed from this chat"
+                else -> null
+            }
+        },
         onDismiss = { inviting = false },
-    ) { name ->
+    ) { user ->
         inviting = false
-        val myName = vm.me?.username ?: return@TextDialog
+        val myName = vm.me?.username ?: return@UserPicker
         scope.launch {
-            runCatching {
-                val user = Repo.findUser(name)
-                Repo.errors.tryEmit(
-                    when {
-                        user == null -> "No user called $name"
-                        user.id in room.members -> "$name is already here"
-                        user.id in room.banned -> "$name was removed from this chat"
-                        else -> {
-                            Repo.invite(room, user, myName)
-                            "Invite sent to $name"
-                        }
-                    }
-                )
-            }.onFailure { Repo.errors.tryEmit("Couldn't invite $name") }
+            runCatching { Repo.invite(room, user, myName) }
+                .onSuccess { Repo.errors.tryEmit("Invite sent to ${user.username}") }
+                .onFailure { Repo.errors.tryEmit("Couldn't invite ${user.username}") }
         }
     }
 

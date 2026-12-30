@@ -5,11 +5,13 @@ package com.openchat.app.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -42,7 +44,12 @@ fun HomeScreen(vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(titles[vm.tab], fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        titles[vm.tab], fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                },
                 actions = {
                     if (vm.tab == 0) IconButton({ newDm = true }) {
                         Icon(Icons.Filled.Edit, "New direct message")
@@ -92,19 +99,14 @@ fun HomeScreen(vm: AppViewModel) {
         }
     }
 
-    if (newDm) TextDialog(
-        "New message", "Username", confirm = "Chat", maxLength = 20, onDismiss = { newDm = false },
-    ) { name ->
+    if (newDm) UserPicker(
+        "New message", hidden = vm.blocked + me, onDismiss = { newDm = false },
+    ) { user ->
         newDm = false
         scope.launch {
-            runCatching {
-                val user = Repo.findUser(name)
-                when {
-                    user == null -> Repo.errors.tryEmit("No user called $name")
-                    user.id == me -> Repo.errors.tryEmit("That's you")
-                    else -> vm.open(Screen.Chat(Repo.openDm(user.id)))
-                }
-            }.onFailure { Repo.errors.tryEmit("Couldn't message $name") }
+            runCatching { Repo.openDm(user.id) }
+                .onSuccess { vm.open(Screen.Chat(it)) }
+                .onFailure { Repo.errors.tryEmit("Couldn't message ${user.username}") }
         }
     }
 }
@@ -129,7 +131,7 @@ private fun Inbox(vm: AppViewModel, rooms: List<Room>) {
                 ListItem(
                     modifier = Modifier.clickable { vm.open(Screen.Chat(room.id)) },
                     leadingContent = {
-                        Avatar(vm.title(room), user?.avatar.orEmpty(), online = user?.isOnline == true)
+                        Avatar(vm.title(room), user?.avatar ?: room.avatar, online = user?.isOnline == true)
                     },
                     headlineContent = { Text(vm.title(room), fontWeight = weight, maxLines = 1) },
                     supportingContent = {
@@ -177,7 +179,7 @@ private fun Explore(vm: AppViewModel) {
             items(found, key = { it.id }) { room ->
                 val joined = me in room.members
                 ListItem(
-                    leadingContent = { Avatar(room.name, "") },
+                    leadingContent = { Avatar(room.name, room.avatar) },
                     headlineContent = { Text(room.name) },
                     supportingContent = {
                         Text("${room.members.size} members  ${room.description}", maxLines = 2)
@@ -207,7 +209,7 @@ private fun Invites(vm: AppViewModel, invites: List<Invite>) {
     LazyColumn {
         items(invites, key = { it.id }) { invite ->
             ListItem(
-                leadingContent = { Avatar(invite.roomName, "") },
+                leadingContent = { Avatar(invite.roomName, invite.roomAvatar) },
                 headlineContent = { Text(invite.roomName) },
                 supportingContent = { Text("${invite.fromName} invited you") },
                 trailingContent = {
@@ -252,6 +254,7 @@ private fun Profile(vm: AppViewModel) {
         Text(user.bio.ifEmpty { "No bio yet" })
         Button({ pick() }, Modifier.fillMaxWidth()) { Text("Change profile picture") }
         if (user.avatar.isNotEmpty()) TextButton({ Repo.setAvatar("") }) { Text("Remove picture") }
+        ThemeChooser()
         OutlinedButton({ editBio = true }, Modifier.fillMaxWidth()) { Text("Edit bio") }
         OutlinedButton({ password = true }, Modifier.fillMaxWidth()) { Text("Change password") }
         OutlinedButton({ Repo.signOut() }, Modifier.fillMaxWidth()) { Text("Log out") }
@@ -273,6 +276,26 @@ private fun Profile(vm: AppViewModel) {
         editBio = false
     }
     if (password) PasswordDialog { password = false }
+}
+
+@Composable
+private fun ThemeChooser() {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth()) {
+        Text("App color", style = MaterialTheme.typography.titleMedium)
+        AppColor.entries.forEach { color ->
+            Row(
+                Modifier.fillMaxWidth().clickable { ThemeSetting.choose(context, color) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(ThemeSetting.current == color, { ThemeSetting.choose(context, color) })
+                Text(color.label, Modifier.weight(1f))
+                Box(Modifier.size(24.dp).background(color.first, CircleShape))
+                Spacer(Modifier.width(4.dp))
+                Box(Modifier.size(24.dp).background(color.second, CircleShape))
+            }
+        }
+    }
 }
 
 @Composable

@@ -85,9 +85,10 @@ object Repo {
         if (uid.isNotEmpty()) users.document(uid).update("lastActive", now())
     }
 
-    suspend fun findUser(username: String): User? =
-        users.whereEqualTo("username", username.trim().lowercase()).limit(1).get().await()
-            .documents.firstOrNull()?.toUser()
+    /** Everyone whose username starts with [prefix], in alphabetical order. */
+    suspend fun searchUsers(prefix: String, limit: Long): List<User> =
+        users.orderBy("username").startAt(prefix).endAt(prefix + "\uf8ff").limit(limit)
+            .get().await().documents.map { it.toUser() }
 
     // ---- Blocking and reporting ----
 
@@ -142,7 +143,7 @@ object Repo {
         val reg = invites.whereEqualTo("toId", uid).addSnapshotListener { snap, e ->
             if (e != null) report(e)
             if (snap != null) trySend(snap.documents.map {
-                Invite(it.id, it.str("roomId"), it.str("roomName"), it.str("fromId"), it.str("fromName"))
+                Invite(it.id, it.str("roomId"), it.str("roomName"), it.str("fromId"), it.str("fromName"), it.str("roomAvatar"))
             })
         }
         awaitClose { reg.remove() }
@@ -162,7 +163,7 @@ object Repo {
 
     private fun newRoom(name: String, description: String, type: RoomType, members: List<String>) =
         mapOf(
-            "name" to name, "description" to description, "type" to type.name,
+            "name" to name, "avatar" to "", "description" to description, "type" to type.name,
             "ownerId" to uid, "members" to members, "banned" to emptyList<String>(),
             "lastMessage" to "", "lastSenderId" to "", "lastSenderName" to "",
             "updatedAt" to now(), "createdAt" to now(),
@@ -200,6 +201,10 @@ object Repo {
         ).addOnFailureListener(::report)
     }
 
+    fun setRoomAvatar(roomId: String, base64: String) {
+        rooms.document(roomId).update("avatar", base64).addOnFailureListener(::report)
+    }
+
     fun editRoom(roomId: String, name: String, description: String) {
         rooms.document(roomId).update("name", name.trim(), "description", description.trim())
             .addOnFailureListener(::report)
@@ -210,7 +215,7 @@ object Repo {
     suspend fun invite(room: Room, to: User, myName: String) {
         invites.document("${room.id}_${to.id}").set(
             mapOf(
-                "roomId" to room.id, "roomName" to room.name, "toId" to to.id,
+                "roomId" to room.id, "roomName" to room.name, "roomAvatar" to room.avatar, "toId" to to.id,
                 "fromId" to uid, "fromName" to myName, "createdAt" to now(),
             )
         ).await()
@@ -298,7 +303,7 @@ object Repo {
         RoomType.entries.firstOrNull { it.name == str("type") } ?: RoomType.GROUP,
         str("ownerId"), strings("members"), strings("banned"), str("lastMessage"),
         str("lastSenderId"), str("lastSenderName"), getDate("updatedAt", ESTIMATE),
-        dates("typing"), dates("lastRead"),
+        dates("typing"), dates("lastRead"), str("avatar"),
     )
 
     private fun DocumentSnapshot.toMessage() = Message(

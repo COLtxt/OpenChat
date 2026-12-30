@@ -29,12 +29,14 @@ import com.openchat.app.ui.ChatScreen
 import com.openchat.app.ui.HomeScreen
 import com.openchat.app.ui.OpenchatTheme
 import com.openchat.app.ui.RoomInfoScreen
+import com.openchat.app.ui.ThemeSetting
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ThemeSetting.load(this)
         setContent {
             OpenchatTheme {
                 val vm: AppViewModel = viewModel()

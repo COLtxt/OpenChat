@@ -131,6 +131,9 @@ fun ChatScreen(vm: AppViewModel, roomId: String) {
                 if (query != null) {
                     TextField(query, { search = it }, placeholder = { Text("Search loaded messages") }, singleLine = true)
                 } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(vm.title(room), other?.avatar ?: room.avatar, 36.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column {
                         Text(vm.title(room), maxLines = 1, style = MaterialTheme.typography.titleMedium)
                         Text(
@@ -143,6 +146,7 @@ fun ChatScreen(vm: AppViewModel, roomId: String) {
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
+                    }
                     }
                 }
             },

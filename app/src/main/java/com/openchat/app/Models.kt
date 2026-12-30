@@ -29,6 +29,7 @@ data class Room(
     val updatedAt: Date?,
     val typing: Map<String, Date>,
     val lastRead: Map<String, Date>,
+    val avatar: String = "",
 ) {
     fun otherMember(me: String) = members.firstOrNull { it != me } ?: me
 
@@ -59,4 +60,5 @@ data class Invite(
     val roomName: String,
     val fromId: String,
     val fromName: String,
+    val roomAvatar: String = "",
 )
