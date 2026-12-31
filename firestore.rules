@@ -1,7 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
+    // Signed in and not banned by a moderator.
+    function signedIn() {
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/banned/$(request.auth.uid));
+    }
+    // Moderators are added by hand in the Firebase console. No app can add one.
+    function isMod() {
+      return signedIn() && exists(/databases/$(database)/documents/moderators/$(request.auth.uid));
+    }
     function me() { return request.auth.uid; }
     function room(id) { return get(/databases/$(database)/documents/rooms/$(id)).data; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
@@ -14,8 +22,24 @@ service cloud.firestore {
     }
     function otherIn(members) { return members[0] == me() ? members[1] : members[0]; }
 
+    match /moderators/{userId} {
+      allow get: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /banned/{userId} {
+      allow get: if request.auth != null && (request.auth.uid == userId || isMod());
+      allow list: if isMod();
+      allow create, update: if isMod() && userId != me()
+        && !exists(/databases/$(database)/documents/moderators/$(userId));
+      allow delete: if isMod();
+    }
+
     match /users/{userId} {
       allow read: if signedIn();
+      // Moderators may clear an offensive picture or bio, nothing else.
+      allow update: if isMod() && changed().hasOnly(['avatar', 'bio'])
+        && request.resource.data.avatar == '' && request.resource.data.bio == '';
       // The username must match the login name, so nobody can pose as someone else.
       allow create: if signedIn() && me() == userId
         && request.resource.data.username + '@chatroom.example.com' == request.auth.token.email
@@ -39,6 +63,7 @@ service cloud.firestore {
         && request.resource.data.banned.size() == 0
         && request.resource.data.name.size() <= 40
         && request.resource.data.description.size() <= 150
+        && request.resource.data.get('avatar', '').size() < 200000
         && (
           (request.resource.data.type in ['PUBLIC', 'GROUP']
             && request.resource.data.members == [me()]
@@ -52,6 +77,11 @@ service cloud.firestore {
         );
 
       allow update: if signedIn() && (activity() || join() || leave() || manage());
+
+      // Moderators can remove public chatrooms, and tidy the preview line.
+      allow delete: if isMod() && resource.data.type == 'PUBLIC';
+      allow update: if isMod() && changed().hasOnly(['lastMessage'])
+        && request.resource.data.lastMessage == 'Message removed';
 
       function isMember() { return me() in resource.data.members; }
 
@@ -84,10 +114,11 @@ service cloud.firestore {
               && request.resource.data.ownerId in request.resource.data.members));
       }
 
-      // Owner only: rename, or remove members. Owners cannot add people without an invite.
+      // Owner only: rename, change picture, or remove members. Owners cannot add people without an invite.
       function manage() {
         return isMember() && resource.data.ownerId == me() && resource.data.type != 'DM'
-          && changed().hasOnly(['name', 'description', 'members', 'banned'])
+          && changed().hasOnly(['name', 'avatar', 'description', 'members', 'banned'])
+          && request.resource.data.get('avatar', '').size() < 200000
           && resource.data.members.hasAll(request.resource.data.members)
           && me() in request.resource.data.members
           && request.resource.data.name.size() <= 40
@@ -95,6 +126,13 @@ service cloud.firestore {
       }
 
       match /messages/{messageId} {
+        // Moderators read public chatrooms only, and can remove any message.
+        allow read: if isMod() && room(roomId).type == 'PUBLIC';
+        allow update: if isMod()
+          && changed().hasOnly(['text', 'image', 'replyName', 'replyText', 'deleted'])
+          && request.resource.data.text == '' && request.resource.data.image == ''
+          && request.resource.data.replyName == '' && request.resource.data.replyText == ''
+          && request.resource.data.deleted == true;
         allow read: if signedIn() && me() in room(roomId).members;
         allow create: if signedIn() && me() in room(roomId).members
           && request.resource.data.senderId == me()
@@ -124,7 +162,15 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow create: if signedIn() && request.resource.data.reporterId == me();
+      // The copy in a report must match the real message, so nobody can be framed.
+      function genuine() {
+        let report = request.resource.data;
+        let original = get(/databases/$(database)/documents/rooms/$(report.roomId)/messages/$(report.messageId)).data;
+        return me() in room(report.roomId).members
+          && original.senderId == report.senderId && original.text == report.text;
+      }
+      allow create: if signedIn() && request.resource.data.reporterId == me() && genuine();
+      allow read, delete: if isMod();
     }
   }
 }

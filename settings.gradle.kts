@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Openchat"
 include(":app")
+include(":moderator")
